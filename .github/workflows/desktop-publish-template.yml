@@ -41,6 +41,12 @@ on:
         required: false
       RELEASE_READ_TOKEN:
         required: false
+      APPLE_CERTIFICATE:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      KEYCHAIN_PASSWORD:
+        required: false
 
 permissions: {}
 
@@ -108,12 +114,36 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
         run: node .github-actions/.github/scripts/desktop-build-version.js >> "$GITHUB_OUTPUT"
 
+      - name: Import code signing certificate
+        id: certificate
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          if [ -z "$APPLE_CERTIFICATE" ]; then
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -F '"' '/Apple Development/ { print $2; exit }')
+          echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
+          echo "keychain=$KEYCHAIN" >> "$GITHUB_OUTPUT"
+
       - run: npm run tauri build -- --config '{"version":"${{ steps.version.outputs.version }}"}'
         working-directory: ${{ inputs.working_directory }}
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           RELEASE_READ_TOKEN: ${{ secrets.RELEASE_READ_TOKEN }}
+          APPLE_SIGNING_IDENTITY: ${{ steps.certificate.outputs.identity }}
 
       - name: Recreate release
         env:
@@ -143,6 +173,12 @@ jobs:
           ASSET_URL=$(gh api "repos/${{ github.repository }}/releases/tags/desktop-latest" --jq ".assets[] | select(.name == \"$ASSET_NAME\") | .url")
           ASSET_URL="$ASSET_URL" SIGNATURE_FILE="$1.sig" node "$MANIFEST_SCRIPT" > latest.json
           gh release upload desktop-latest latest.json
+
+      - name: Delete code signing keychain
+        if: always() && steps.certificate.outputs.keychain != ''
+        env:
+          KEYCHAIN: ${{ steps.certificate.outputs.keychain }}
+        run: security delete-keychain "$KEYCHAIN"
 
   notify:
     needs: [verify, publish]
