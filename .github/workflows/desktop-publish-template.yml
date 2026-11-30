@@ -137,7 +137,11 @@ jobs:
           echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
           echo "keychain=$KEYCHAIN" >> "$GITHUB_OUTPUT"
 
-      - run: npm run tauri build -- --config '{"version":"${{ steps.version.outputs.version }}"}'
+      - run: |
+          if [ -z "$APPLE_SIGNING_IDENTITY" ]; then
+            unset APPLE_SIGNING_IDENTITY
+          fi
+          npm run tauri build -- --config '{"version":"${{ steps.version.outputs.version }}"}'
         working-directory: ${{ inputs.working_directory }}
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
