@@ -1,0 +1,112 @@
+name: Shared Cloudflare Workers Publish
+
+on:
+  workflow_call:
+    inputs:
+      working_directory:
+        required: false
+        type: string
+        default: .
+      install_directory:
+        required: false
+        type: string
+        default: ''
+      runner:
+        required: false
+        type: string
+        default: ubuntu-latest
+      rebuild_packages:
+        required: false
+        type: string
+        default: ''
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: true
+      CLOUDFLARE_ACCOUNT_ID:
+        required: true
+      SLACK_WEBHOOK_URL:
+        required: true
+      MATTERMOST_TOKEN:
+        required: false
+      MATTERMOST_CHANNEL_ID:
+        required: false
+      MATTERMOST_URL:
+        required: false
+      TAILSCALE_OAUTH_CLIENT_ID:
+        required: false
+      TAILSCALE_OAUTH_CLIENT_SECRET:
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: cloudflare-workers-publish-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/node-verify-template.yml
+    with:
+      runner: ${{ inputs.runner }}
+      rebuild_packages: ${{ inputs.rebuild_packages }}
+      working_directory: ${{ inputs.working_directory }}
+      install_directory: ${{ inputs.install_directory }}
+
+  publish:
+    needs: [verify]
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ inputs.runner }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+
+      - run: npm ci --ignore-scripts
+        working-directory: ${{ inputs.install_directory || inputs.working_directory }}
+
+      # The install above skips lifecycle scripts for the whole dependency tree, which leaves
+      # a native addon without the binding file its own install script produces. Listing those
+      # package names runs their scripts back, without turning scripts on for every dependency.
+      - name: Rebuild packages that need their install scripts
+        if: inputs.rebuild_packages != ''
+        working-directory: ${{ inputs.install_directory || inputs.working_directory }}
+        env:
+          REBUILD_PACKAGES: ${{ inputs.rebuild_packages }}
+        run: npm rebuild $REBUILD_PACKAGES
+
+      - run: npm run build
+        working-directory: ${{ inputs.working_directory }}
+
+      - uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: '4.169.1'
+          workingDirectory: ${{ inputs.working_directory }}
+          command: deploy
+
+  notify:
+    needs: [verify, publish]
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/notify-template.yml
+    with:
+      result: ${{ case(contains(needs.*.result, 'failure'), 'failure', contains(needs.*.result, 'cancelled'), 'cancelled', 'success') }}
+      context: ${{ github.repository }}
+      job: ${{ github.event_name == 'pull_request' && 'verify' || 'publish' }}
+      runner: ${{ inputs.runner }}
+    secrets:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+      MATTERMOST_TOKEN: ${{ secrets.MATTERMOST_TOKEN }}
+      MATTERMOST_CHANNEL_ID: ${{ secrets.MATTERMOST_CHANNEL_ID }}
+      MATTERMOST_URL: ${{ secrets.MATTERMOST_URL }}
+      TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+      TAILSCALE_OAUTH_CLIENT_SECRET: ${{ secrets.TAILSCALE_OAUTH_CLIENT_SECRET }}

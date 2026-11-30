@@ -4,7 +4,7 @@ Reusable GitHub Actions workflows.
 
 ## Runners
 
-All workflows take a `runner` input. It defaults to `self-hosted`, except on the shared config update, npm audit fix, userscript publish and Dependabot review request workflows, where it defaults to `ubuntu-latest` because those workflows need nothing from a specific host. Pass the input explicitly to run a workflow somewhere other than its default.
+All workflows take a `runner` input. It defaults to `self-hosted`, except on the shared config update, npm audit fix, userscript publish, Cloudflare Workers publish and Dependabot review request workflows, where it defaults to `ubuntu-latest` because those workflows need nothing from a specific host. Pass the input explicitly to run a workflow somewhere other than its default.
 
 The Docker CI workflow builds each target platform on a runner native to it: `linux/amd64` on `runner_amd64` (default `ubuntu-latest`) and `linux/arm64` on `runner_arm64` (default `self-hosted`). Each build pushes its image by digest and a merge job combines the digests into a manifest list, so neither platform goes through emulation. Override the `platforms` input to build a subset (e.g. `linux/arm64` only), which drops the build job for the omitted platform.
 
@@ -328,6 +328,52 @@ jobs:
 
 1. **verify**: Calls the Shared Node Verify workflow on `runner` with `rebuild_packages`, `working_directory` and `install_directory`, which runs `npm ci --ignore-scripts` in `install_directory`, or in `working_directory` when `install_directory` is empty (with `npm rebuild` on the `rebuild_packages` packages afterwards when that input is not empty), then whichever of the `build`, `lint`, `prettier` and `test` scripts the package in `working_directory` defines
 2. **publish**: Runs `npm ci --ignore-scripts` in `install_directory`, or in `working_directory` when `install_directory` is empty, on Node.js 26 (with `npm rebuild` on the `rebuild_packages` packages afterwards when that input is not empty), installs rustup into the runner account's home when it is missing and the stable toolchain with the minimal profile, then checks out sapphire-sh/github-actions into `.github-actions` and builds the app version from the major and minor of `version` in `src-tauri/tauri.conf.json` under `working_directory` with the run number as its patch, failing when that value is not major.minor.patch, then runs `npm run tauri build` in `working_directory` with that version passed through `--config` and `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and `RELEASE_READ_TOKEN` in its environment, then deletes the `desktop-latest` release and tag and recreates them at the current commit with `assets` attached. When the build left a `.app.tar.gz` in `src-tauri/target/release/bundle/macos` under `working_directory`, it then uploads that archive to the release, reads the asset's API `url` from the release, and uploads a `latest.json` updater manifest whose `darwin-aarch64` entry carries that `url` and the content of the archive's `.sig` file. Skipped on `pull_request` events
+3. **notify**: Sends Slack/Mattermost notifications (each skipped if the secrets it needs are not set), naming the job `verify` on `pull_request` events and `publish` otherwise. Reads the run's start time through the REST API, so the calling job has to pass actions: read: list it when the job sets permissions, and set permissions when the repository's default workflow permissions are restricted
+
+---
+
+### Shared Cloudflare Workers Publish ([`.github/workflows/cloudflare-workers-publish-template.yml`](.github/workflows/cloudflare-workers-publish-template.yml))
+
+A reusable workflow that builds a static web app and deploys it to Cloudflare Workers with `wrangler deploy` on every run except on `pull_request` events. The Worker name, the asset directory and the compatibility date come from the caller repository's `wrangler.jsonc`.
+
+**Usage:**
+
+```yaml
+jobs:
+  publish:
+    uses: sapphire-sh/github-actions/.github/workflows/cloudflare-workers-publish-template.yml@main
+    permissions:
+      actions: read
+      contents: read
+    secrets: inherit
+```
+
+**Inputs:**
+
+| Name                | Required | Default         | Description                                                                                                                                                                   |
+| ------------------- | -------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `working_directory` | No       | `.`             | Directory, relative to the repository root, where the verify scripts, `npm run build` and `wrangler deploy` run, and where the install runs when `install_directory` is empty |
+| `install_directory` | No       | `''`            | Directory, relative to the repository root, where the install and `npm rebuild` run; `working_directory` is used when empty (e.g. the root of an npm workspace)               |
+| `runner`            | No       | `ubuntu-latest` | Runner that all jobs run on                                                                                                                                                   |
+| `rebuild_packages`  | No       | `''`            | Space-separated package names passed to `npm rebuild` after the install, so their install scripts run (e.g. a native addon's binding file)                                    |
+
+**Secrets:**
+
+| Name                            | Required | Description                                                                                            |
+| ------------------------------- | -------- | ------------------------------------------------------------------------------------------------------ |
+| `CLOUDFLARE_API_TOKEN`          | Yes      | Cloudflare API token `wrangler deploy` authenticates with, passed to the wrangler action as `apiToken` |
+| `CLOUDFLARE_ACCOUNT_ID`         | Yes      | Cloudflare account ID the Worker is deployed to, passed to the wrangler action as `accountId`          |
+| `SLACK_WEBHOOK_URL`             | Yes      | Slack incoming webhook for publish notifications                                                       |
+| `MATTERMOST_TOKEN`              | No       | Mattermost access token the notification is posted with                                                |
+| `MATTERMOST_CHANNEL_ID`         | No       | Mattermost channel the notification is posted to                                                       |
+| `MATTERMOST_URL`                | No       | Mattermost server base URL, to which `/api/v4/posts` is appended                                       |
+| `TAILSCALE_OAUTH_CLIENT_ID`     | No       | Tailscale OAuth client ID                                                                              |
+| `TAILSCALE_OAUTH_CLIENT_SECRET` | No       | Tailscale OAuth client secret                                                                          |
+
+**Jobs:**
+
+1. **verify**: Calls the Shared Node Verify workflow on `runner` with `rebuild_packages`, `working_directory` and `install_directory`, which runs `npm ci --ignore-scripts` in `install_directory`, or in `working_directory` when `install_directory` is empty (with `npm rebuild` on the `rebuild_packages` packages afterwards when that input is not empty), then whichever of the `build`, `lint`, `prettier` and `test` scripts the package in `working_directory` defines
+2. **publish**: Runs `npm ci --ignore-scripts` in `install_directory`, or in `working_directory` when `install_directory` is empty, on Node.js 26 (with `npm rebuild` on the `rebuild_packages` packages afterwards when that input is not empty), runs `npm run build` in `working_directory`, then runs `wrangler deploy` with Wrangler 4.169.1 in `working_directory` through `cloudflare/wrangler-action`. Skipped on `pull_request` events
 3. **notify**: Sends Slack/Mattermost notifications (each skipped if the secrets it needs are not set), naming the job `verify` on `pull_request` events and `publish` otherwise. Reads the run's start time through the REST API, so the calling job has to pass actions: read: list it when the job sets permissions, and set permissions when the repository's default workflow permissions are restricted
 
 ---
