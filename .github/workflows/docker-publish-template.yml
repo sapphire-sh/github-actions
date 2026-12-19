@@ -363,13 +363,26 @@ jobs:
           BUILDER: ${{ steps.buildx.outputs.name }}
         run: docker buildx stop "$BUILDER"
 
+      # Portainer answers 409 while the stack is still deploying from an earlier request, which a
+      # run publishing another image to the same stack can have sent, so that answer is retried.
       - name: Trigger Portainer redeploy
         env:
           PORTAINER_WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_URL }}
         run: |
-          if [ -n "$PORTAINER_WEBHOOK_URL" ]; then
-            curl --fail-with-body -X POST "$PORTAINER_WEBHOOK_URL"
+          if [ -z "$PORTAINER_WEBHOOK_URL" ]; then
+            exit 0
           fi
+          for attempt in 1 2 3 4 5 6 7 8 9; do
+            code=$(curl -sS -o "$RUNNER_TEMP/portainer-response" -w '%{response_code}' -X POST "$PORTAINER_WEBHOOK_URL")
+            if [ "$code" -lt 400 ]; then
+              exit 0
+            fi
+            cat "$RUNNER_TEMP/portainer-response"
+            if [ "$code" != 409 ] || [ "$attempt" = 9 ]; then
+              exit 1
+            fi
+            sleep 16
+          done
 
       # metadata-action labels the image with the commit it was built from, and every container
       # started from that image carries the label, so the stack's containers report which commit
