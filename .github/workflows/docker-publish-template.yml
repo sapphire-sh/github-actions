@@ -270,6 +270,16 @@ jobs:
           BUILDER: ${{ steps.buildx.outputs.name }}
         run: docker buildx prune --builder "$BUILDER" --max-used-space 16GiB --force
 
+      # A run that pushes leaves the builder running for the merge job, which stops it once the
+      # manifest list is pushed. A run that does not push has no merge job, so the build job
+      # stops the builder itself. Stopping keeps the state volume, and the next run's
+      # setup-buildx-action starts the builder again through its bootstrap.
+      - name: Stop builder
+        if: needs.prepare.outputs.push != 'true' && runner.environment != 'github-hosted'
+        env:
+          BUILDER: ${{ steps.buildx.outputs.name }}
+        run: docker buildx stop "$BUILDER"
+
   merge:
     needs: [prepare, build-and-push]
     if: inputs.build_image && needs.prepare.outputs.push == 'true' && always() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
@@ -344,6 +354,14 @@ jobs:
             arguments+=("$REGISTRY_HOST/$IMAGE_NAME@sha256:$digest")
           done
           docker buildx imagetools create --builder "$BUILDER" "${arguments[@]}"
+
+      # The builder has no further use in this run once the manifest list is pushed, so a
+      # self-hosted host stops it here. Stopping keeps the state volume.
+      - name: Stop builder
+        if: runner.environment != 'github-hosted'
+        env:
+          BUILDER: ${{ steps.buildx.outputs.name }}
+        run: docker buildx stop "$BUILDER"
 
       - name: Trigger Portainer redeploy
         env:
