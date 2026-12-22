@@ -383,7 +383,7 @@ jobs:
 
 ### Shared Pull Request Rebase ([`.github/workflows/pull-request-rebase-template.yml`](.github/workflows/pull-request-rebase-template.yml))
 
-A reusable workflow that reruns the update workflow behind a dependency update pull request when someone with write access comments `/rebase` on it.
+A reusable workflow that reruns the update workflow behind a dependency update pull request when someone with write access comments `/rebase` on it, or when a push to the default branch leaves it with a conflict.
 
 **Usage:**
 
@@ -392,6 +392,9 @@ on:
   issue_comment:
     types:
       - created
+  push:
+    branches:
+      - main
 
 jobs:
   rebase:
@@ -403,13 +406,14 @@ jobs:
 
 **Inputs:**
 
-| Name     | Required | Default         | Description                        |
-| -------- | -------- | --------------- | ---------------------------------- |
-| `runner` | No       | `ubuntu-latest` | Runner that the rebase job runs on |
+| Name     | Required | Default         | Description                 |
+| -------- | -------- | --------------- | --------------------------- |
+| `runner` | No       | `ubuntu-latest` | Runner that all jobs run on |
 
 **Jobs:**
 
 1. **rebase**: Runs only for pull request comments. When the comment body is `/rebase` and its author is the repository owner, a member or a collaborator, it reads the pull request's head branch and dispatches the caller workflow paired with that branch on the default branch: `node-utils-update.yml` for `chore/sapphire-utils`, `node-ui-update.yml` for `chore/sapphire-ui`, `node-shared-config-update.yml` for `chore/shared-config-update` and `node-audit-fix.yml` for `chore/npm-audit-fix`. It then adds a `+1` reaction to the comment.
+2. **conflict**: Runs only for push events. Among the open pull requests whose head branch is one of the four above, it dispatches the paired caller workflow for each one that GitHub reports as not mergeable.
 
 **Notes:**
 

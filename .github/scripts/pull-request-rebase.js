@@ -4,7 +4,7 @@ const REBASE_COMMAND = '/rebase';
 
 const WRITE_ACCESS_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 
-const WORKFLOW_BY_BRANCH = new Map([
+export const WORKFLOW_BY_BRANCH = new Map([
 	['chore/sapphire-utils', 'node-utils-update.yml'],
 	['chore/sapphire-ui', 'node-ui-update.yml'],
 	['chore/shared-config-update', 'node-shared-config-update.yml'],
