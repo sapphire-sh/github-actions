@@ -111,7 +111,7 @@ describe('publishPullRequest', () => {
 		]);
 	});
 
-	it('force-pushes over the remote branch and edits the open pull request body', () => {
+	it('force-pushes over the remote branch and edits the open pull request title and body', () => {
 		git('switch', '--quiet', '-c', BRANCH);
 		writeLockfile('{ "version": "1.0.1" }\n');
 		commitAll('earlier fix');
@@ -133,7 +133,7 @@ describe('publishPullRequest', () => {
 		assert.equal(originGit('log', '--format=%s', `${BRANCH}`), `${TITLE}\ninitial\n`);
 		assert.deepEqual(calls, [
 			['pr', 'list', '--head', BRANCH, '--state', 'open', '--json', 'number'],
-			['pr', 'edit', '7', '--body', BODY, '--add-assignee', 'first-assignee,second-assignee'],
+			['pr', 'edit', '7', '--title', TITLE, '--body', BODY, '--add-assignee', 'first-assignee,second-assignee'],
 		]);
 	});
 
@@ -173,7 +173,7 @@ describe('publishPullRequest', () => {
 
 		assert.deepEqual(calls, [
 			['pr', 'list', '--head', BRANCH, '--state', 'open', '--json', 'number'],
-			['pr', 'edit', '7', '--body', BODY, '--add-assignee', OWNER],
+			['pr', 'edit', '7', '--title', TITLE, '--body', BODY, '--add-assignee', OWNER],
 		]);
 	});
 
@@ -213,7 +213,7 @@ describe('publishPullRequest', () => {
 
 		assert.deepEqual(calls, [
 			['pr', 'list', '--head', BRANCH, '--state', 'open', '--json', 'number'],
-			['pr', 'edit', '7', '--body', BODY],
+			['pr', 'edit', '7', '--title', TITLE, '--body', BODY],
 		]);
 	});
 
